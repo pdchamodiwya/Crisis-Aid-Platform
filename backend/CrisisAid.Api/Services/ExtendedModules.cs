@@ -10,6 +10,8 @@ public record AlertInput(Guid CrisisId, string Headline, string Message, string 
 public record HouseholdInput(string Area, int Members, bool AccessibilityNeeded, string Contact);
 public record FeedbackInput(Guid RequestId, int Rating, string Comments);
 public record PartnerOfferInput(Guid OrganisationId, string ResourceCategory, string Area, int Quantity, string Notes);
+public record AnomalyAssignmentInput(Guid? InvestigatorId, string? Notes, string? RowVersion);
+public record AnomalyStatusInput(string Status, string Notes, string? RowVersion);
 
 public static class ExtendedModules
 {
