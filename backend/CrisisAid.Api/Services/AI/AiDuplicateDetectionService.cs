@@ -76,6 +76,7 @@ public class AiDuplicateDetectionService : IAiDuplicateDetectionService
         bool potentialDuplicate =
             categoryMatches &&
             timeMatches &&
+            similarity > 0 &&
             score >= SimilarityThreshold;
 
         var reasons = new List<string>
