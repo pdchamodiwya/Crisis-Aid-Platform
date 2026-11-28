@@ -7,11 +7,13 @@ using CrisisAid.Api.Contracts;
 using CrisisAid.Api.Data;
 using CrisisAid.Api.Domain;
 using CrisisAid.Api.Services;
+using CrisisAid.Api.Services.AI;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using CrisisAid.Api.Services.Communication;
 
 var builder = WebApplication.CreateBuilder(args);
 var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("Set Jwt__Key via environment (minimum 32 characters)");
@@ -24,6 +26,9 @@ builder.Services.AddHttpClient("ai", c => c.Timeout = TimeSpan.FromSeconds(6));
 builder.Services.AddHttpClient("google-oauth", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHttpClient("map", c => { c.Timeout = TimeSpan.FromSeconds(5); c.DefaultRequestHeaders.UserAgent.ParseAdd("CrisisAidStudentPrototype/1.0 (coursework demo)"); });
 builder.Services.AddScoped<IAiDecisionService, AiDecisionService>();
+builder.Services.AddScoped<IAiClassificationService, AiClassificationService>();
+builder.Services.AddScoped<IAiDuplicateDetectionService, AiDuplicateDetectionService>();
+builder.Services.AddScoped<IAiForecastService, AiForecastService>();
 builder.Services.AddScoped<IRequestRepository, EfRequestRepository>();
 builder.Services.AddSingleton<IResourceMatchStrategyFactory, ResourceMatchStrategyFactory>();
 builder.Services.AddRateLimiter(opts => {
@@ -58,7 +63,17 @@ builder.Services.AddSwaggerGen(o => {
     o.AddSecurityRequirement(new OpenApiSecurityRequirement { {
         new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } }, Array.Empty<string>() } });
 });
+builder.Services.AddScoped<DonationService>();
+builder.Services.AddScoped<DonationFraudService>();
+builder.Services.AddScoped<
+    INotificationProvider,
+    EmailNotificationProvider>();
+
+builder.Services.AddScoped<
+    NotificationProviderFactory>();
 var app = builder.Build();
+
+
 app.UseExceptionHandler(error => error.Run(async ctx => {
     ctx.Response.StatusCode = 500;
     await ctx.Response.WriteAsJsonAsync(new { error = "Unexpected server error; see server log" });
@@ -115,6 +130,98 @@ app.MapPost("/api/auth/login", async (LoginDto input, AidDbContext db, IPassword
 var api = app.MapGroup("/api").RequireAuthorization();
 ExtendedModules.Map(api);
 DonationEndpoints.Map(api);
+api.MapPost("/donation-allocations", async (
+    DonationAllocationInput dto,
+    HttpContext ctx,
+    AidDbContext db,
+    DonationService service) =>
+{
+    if (dto.Amount <= 0 ||
+        decimal.Round(dto.Amount, 2) != dto.Amount ||
+        string.IsNullOrWhiteSpace(dto.Purpose) ||
+        !new[] { "Food", "Water", "Medicine",
+                 "Transport", "Shelter", "Other" }
+            .Contains(dto.Category))
+    {
+        return Results.BadRequest(new
+        {
+            error = "Invalid allocation details."
+        });
+    }
+
+    await using var transaction =
+        await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable);
+
+    var donation = await db.Donations
+        .FindAsync(dto.DonationId);
+
+    if (donation == null)
+        return Results.NotFound();
+
+    if (donation.Kind != "Monetary" ||
+        donation.Status != "Confirmed")
+    {
+        return Results.Conflict(new
+        {
+            error = "Only confirmed monetary donations can be allocated."
+        });
+    }
+
+    var campaign = await db.Campaigns
+        .FindAsync(donation.CampaignId);
+
+    var actor = await db.Users
+        .FindAsync(Access.UserId(ctx.User));
+
+    if (campaign == null || actor == null)
+        return Results.NotFound();
+
+    if (Access.Role(ctx.User) != Roles.Admin &&
+        (actor.OrganisationId == null ||
+         campaign.OrganisationId != actor.OrganisationId))
+    {
+        return Results.Forbid();
+    }
+
+    var available = await service
+        .GetAvailableFundsAsync(dto.DonationId);
+
+    if (dto.Amount > available)
+    {
+        return Results.Conflict(new
+        {
+            error = "Insufficient available funds.",
+            available
+        });
+    }
+
+    var allocation = new DonationAllocation
+    {
+        DonationId = dto.DonationId,
+        Category = dto.Category,
+        Purpose = dto.Purpose,
+        Amount = dto.Amount,
+        AllocatedBy = actor.Id
+    };
+
+    db.DonationAllocations.Add(allocation);
+
+    TraceLog.Add(
+        db, "DonationAllocation",
+        allocation.Id, "Approved",
+        actor.Id,
+        new { allocation.Amount });
+
+    await db.SaveChangesAsync();
+    await transaction.CommitAsync();
+
+    return Results.Created(
+        $"/api/donation-allocations/{allocation.Id}",
+        allocation);
+})
+.RequireAuthorization(p =>
+    p.RequireRole(Roles.Funding, Roles.Admin));
 api.MapGet("/me", async (HttpContext ctx, AidDbContext db) => {
     var id = Access.UserId(ctx.User);
     return await db.Users.Where(x => x.Id == id).Select(x => new { x.Id, x.DisplayName, x.Email, x.Role, x.OrganisationId }).FirstOrDefaultAsync() is { } me
@@ -141,6 +248,7 @@ requests.MapPost("/", async (AssistanceDto dto, HttpContext ctx, AidDbContext db
     var req = new AssistanceRequest { CitizenId = Access.UserId(ctx.User), CrisisId = dto.CrisisId,
         Category = dto.Category, Description = dto.Description, Urgency = dto.Urgency,
         PeopleAffected = dto.PeopleAffected, RequestedQuantity = dto.RequestedQuantity,
+        Unit = string.IsNullOrWhiteSpace(dto.Unit) ? "unit-unspecified" : dto.Unit.Trim(),
         MedicalEmergency = dto.MedicalEmergency, AccessibilityNeeded = dto.AccessibilityNeeded,
         Latitude = dto.Latitude, Longitude = dto.Longitude, EvidenceUrl = dto.EvidenceUrl };
     db.Requests.Add(req);
@@ -157,24 +265,81 @@ requests.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, AidDbContext db) 
     var recommendations = await db.AiRecommendations.Where(x => x.RequestId == id).OrderByDescending(x => x.CreatedAt).ToListAsync();
     return Results.Ok(new { request = req, history, recommendations });
 });
-requests.MapPost("/{id:guid}/assess", async (Guid id, HttpContext ctx, AidDbContext db, IAiDecisionService ai, CancellationToken ct) => {
+requests.MapPost("/{id:guid}/assess", async (
+    Guid id,
+    HttpContext ctx,
+    AidDbContext db,
+    IAiDecisionService ai,
+    IAiClassificationService classifier,
+    IAiDuplicateDetectionService duplicateDetector,
+    CancellationToken ct) =>
+{
     var req = await db.Requests.FindAsync([id], ct);
     if (req == null) return Results.NotFound();
+
     var result = await ai.EvaluateAsync(req, ct);
-    var duplicateCandidates = await db.Requests.Where(r => r.Id != id && r.CrisisId == req.CrisisId &&
-        r.Category == req.Category && r.Status != "Closed").OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct);
-    var duplicate = duplicateCandidates.FirstOrDefault(x =>
-        (x.CitizenId == req.CitizenId && x.Description.Trim().Equals(req.Description.Trim(), StringComparison.OrdinalIgnoreCase)) ||
-        (Distances.Km(x.Latitude, x.Longitude, req.Latitude, req.Longitude) < 0.3 &&
-         x.Description.Split(' ', StringSplitOptions.RemoveEmptyEntries).Intersect(req.Description.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase).Count() >= 4));
-    var rec = new AiRecommendation { RequestId = id, RecommendedCategory = result.Category,
-        Priority = result.Priority, Confidence = result.Confidence, Rationale = result.Rationale,
-        Model = result.Model, PossibleDuplicateId = duplicate?.Id.ToString() };
+    var classification = classifier.Classify(req.Category, req.Description);
+
+    var duplicateCutoff = DateTime.UtcNow.AddDays(-14);
+    var duplicateCandidates = await db.Requests
+        .Where(r => r.Id != id &&
+                    r.CrisisId == req.CrisisId &&
+                    r.Status != "Closed" &&
+                    r.CreatedAt >= duplicateCutoff)
+        .OrderByDescending(r => r.CreatedAt)
+        .Take(100)
+        .ToListAsync(ct);
+
+    var duplicate = duplicateCandidates
+        .Select(candidate => duplicateDetector.Compare(req, candidate))
+        .Where(x => x.IsPotentialDuplicate)
+        .OrderByDescending(x => x.SimilarityScore)
+        .FirstOrDefault();
+
+    var combinedConfidence = Math.Min(
+        result.Confidence,
+        classification.Confidence
+    );
+
+    var combinedRationale = string.Join(" ",
+        result.Rationale,
+        classification.Rationale,
+        duplicate?.Reason ?? "No potential duplicate met the review threshold."
+    );
+
+    var rec = new AiRecommendation
+    {
+        RequestId = id,
+        RecommendedCategory = classification.RecommendedCategory,
+        Priority = result.Priority,
+        Confidence = combinedConfidence,
+        Rationale = combinedRationale,
+        Model = $"{result.Model}+{classification.Strategy}+jaccard-location-time-v1",
+        PossibleDuplicateId = duplicate?.SecondRequestId.ToString()
+    };
+
     db.AiRecommendations.Add(rec);
-    req.Status = "PendingReview"; req.UpdatedAt = DateTime.UtcNow;
-    TraceLog.Add(db, "AiRecommendation", rec.Id, "Generated", Access.UserId(ctx.User),
-        new { rec.Priority, rec.Confidence, rec.Model, rec.Rationale, rec.PossibleDuplicateId });
-    TraceLog.History(db, id, Access.UserId(ctx.User), "AI assessed", "Recommendation awaiting human approval");
+
+    req.Status = "PendingReview";
+    req.UpdatedAt = DateTime.UtcNow;
+
+    TraceLog.Add(db, "AiRecommendation", rec.Id, "Generated",
+        Access.UserId(ctx.User),
+        new
+        {
+            rec.RecommendedCategory,
+            rec.Priority,
+            rec.Confidence,
+            rec.Model,
+            rec.Rationale,
+            rec.PossibleDuplicateId,
+            ClassificationConfidence = classification.Confidence,
+            DuplicateSimilarity = duplicate?.SimilarityScore
+        });
+
+    TraceLog.History(db, id, Access.UserId(ctx.User),
+        "AI assessed", "Recommendation awaiting human approval");
+
     await db.SaveChangesAsync(ct);
     return Results.Ok(rec);
 }).RequireAuthorization(p => p.RequireRole(Roles.Coordinator, Roles.CaseManager, Roles.Admin));
@@ -408,5 +573,14 @@ api.MapGet("/map/distance", (double fromLat, double fromLon, double toLat, doubl
         Results.BadRequest(new { error = "Invalid coordinates" }));
 
 app.Run();
-
+builder.Services.AddHttpClient(
+    "sms",
+    client =>
+    {
+        client.Timeout =
+            TimeSpan.FromSeconds(15);
+    });
+builder.Services.AddScoped<
+    INotificationProvider,
+    SmsNotificationProvider>();
 public partial class Program { } // WebApplicationFactory integration tests can reference the entry point.
