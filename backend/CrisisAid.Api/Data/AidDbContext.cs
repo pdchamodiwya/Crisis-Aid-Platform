@@ -43,6 +43,8 @@ public class AidDbContext(
     public DbSet<RequestHistory> RequestHistories
         => Set<RequestHistory>();
 
+    public DbSet<AnomalyInvestigation> AnomalyInvestigations
+        => Set<AnomalyInvestigation>();
     public DbSet<AiRecommendation> AiRecommendations
         => Set<AiRecommendation>();
 
@@ -207,7 +209,20 @@ public class AidDbContext(
             });
 
         model.Entity<AiRecommendation>()
+            .Property(x => x.RowVersion)
+            .IsRowVersion();
+
+        model.Entity<AiRecommendation>()
             .HasIndex(x => new { x.RequestId, x.CreatedAt });
+        model.Entity<AnomalyInvestigation>()
+            .Property(x => x.RowVersion)
+            .IsRowVersion();
+
+        model.Entity<AnomalyInvestigation>()
+            .HasIndex(x => new { x.RequestId, x.CreatedAt });
+
+        model.Entity<AnomalyInvestigation>()
+            .HasIndex(x => new { x.Status, x.Severity });
 
         model.Entity<RequestHistory>()
             .HasIndex(x => new { x.RequestId, x.At });
@@ -445,6 +460,17 @@ public class AidDbContext(
             .HasOne<UserAccount>()
             .WithMany()
             .HasForeignKey(x => x.ReviewedBy)
+            .OnDelete(DeleteBehavior.Restrict);
+        model.Entity<AnomalyInvestigation>()
+            .HasOne<AssistanceRequest>()
+            .WithMany()
+            .HasForeignKey(x => x.RequestId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        model.Entity<AnomalyInvestigation>()
+            .HasOne<UserAccount>()
+            .WithMany()
+            .HasForeignKey(x => x.AssignedInvestigatorId)
             .OnDelete(DeleteBehavior.Restrict);
 
         model.Entity<ResourceItem>()

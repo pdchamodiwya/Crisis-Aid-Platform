@@ -6,7 +6,7 @@ public record CrisisDto(string Name, string Type, string Country, string Area);
 public record AssistanceDto(Guid CrisisId, string Category, string Description, string Urgency,
     int PeopleAffected, int RequestedQuantity, double Latitude, double Longitude,
     bool MedicalEmergency = false, bool AccessibilityNeeded = false, string? EvidenceUrl = null, string Unit = "unit-unspecified");
-public record ReviewDto(string Decision, int? FinalPriority, string Reason, string? FinalCategory = null);
+public record ReviewDto(string Decision, int? FinalPriority, string Reason, string? FinalCategory = null, Guid? RecommendationId = null, string? RowVersion = null);
 public record RequestStatusDto(string Status, string Notes);
 public record ResourceDto(string Name, string Category, string Unit, int AvailableQuantity, string Area,
     double Latitude, double Longitude, bool Accessible = true, DateTime? ExpiresAt = null);

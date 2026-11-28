@@ -57,6 +57,7 @@ public class AiRecommendation
     public string ReviewStatus {get;set;}="Pending"; public Guid? ReviewedBy {get;set;}
     public string? HumanReason {get;set;} public int? FinalPriority {get;set;}
     public DateTime CreatedAt {get;set;}=DateTime.UtcNow; public DateTime? ReviewedAt {get;set;}
+    [Timestamp] public byte[] RowVersion {get;set;} = Array.Empty<byte>();
 }
 public class ResourceItem
 {
@@ -244,4 +245,27 @@ public class DeliveryVerification
     public DateTime? VerifiedAt {get;set;} public Guid? VerifiedBy {get;set;}
     public int DeliveredQuantityConfirmed {get;set;} public string RecipientNotes {get;set;}="";
     public DateTime CreatedAt {get;set;}=DateTime.UtcNow;
+}
+
+public class AnomalyInvestigation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid RequestId { get; set; }
+
+    [MaxLength(500)]
+    public string Reason { get; set; } = "";
+
+    [MaxLength(20)]
+    public string Severity { get; set; } = "Medium";
+
+    [MaxLength(30)]
+    public string Status { get; set; } = "Open";
+
+    public Guid? AssignedInvestigatorId { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = Array.Empty<byte>();
 }
