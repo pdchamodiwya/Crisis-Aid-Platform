@@ -1,5 +1,6 @@
 using CrisisAid.Api.Data;
 using CrisisAid.Api.Domain;
+using CrisisAid.Api.Services.AI;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Routing;
 
@@ -76,6 +77,118 @@ public static class ExtendedModules
         IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_ShelterSupplyRequests_ShelterId_CreatedAt' AND object_id = OBJECT_ID(N'dbo.ShelterSupplyRequests')) CREATE INDEX IX_ShelterSupplyRequests_ShelterId_CreatedAt ON dbo.ShelterSupplyRequests(ShelterId, CreatedAt);
         IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_VolunteerQualifications_VolunteerId' AND object_id = OBJECT_ID(N'dbo.VolunteerQualifications')) CREATE INDEX IX_VolunteerQualifications_VolunteerId ON dbo.VolunteerQualifications(VolunteerId);
         IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_VolunteerActivityLogs_VolunteerId_At' AND object_id = OBJECT_ID(N'dbo.VolunteerActivityLogs')) CREATE INDEX IX_VolunteerActivityLogs_VolunteerId_At ON dbo.VolunteerActivityLogs(VolunteerId, At);
+        IF OBJECT_ID(N'dbo.Requests', N'U') IS NOT NULL
+           AND COL_LENGTH(N'dbo.Requests', N'Unit') IS NULL
+        ALTER TABLE dbo.Requests
+        ADD Unit nvarchar(40) NOT NULL
+            CONSTRAINT DF_Requests_Unit DEFAULT N'unit-unspecified' WITH VALUES;
+
+        -- Member 03: Resource, Logistics & Partner Coordination schema extensions
+        IF COL_LENGTH(N'dbo.Resources', N'TotalQuantity') IS NULL
+            ALTER TABLE dbo.Resources ADD TotalQuantity int NOT NULL DEFAULT 0;
+        IF COL_LENGTH(N'dbo.Resources', N'ReservedQuantity') IS NULL
+            ALTER TABLE dbo.Resources ADD ReservedQuantity int NOT NULL DEFAULT 0;
+        IF COL_LENGTH(N'dbo.Resources', N'Description') IS NULL
+            ALTER TABLE dbo.Resources ADD Description nvarchar(max) NOT NULL DEFAULT '';
+        IF COL_LENGTH(N'dbo.Resources', N'Condition') IS NULL
+            ALTER TABLE dbo.Resources ADD Condition nvarchar(max) NOT NULL DEFAULT 'Good';
+        IF COL_LENGTH(N'dbo.Resources', N'BatchNumber') IS NULL
+            ALTER TABLE dbo.Resources ADD BatchNumber nvarchar(max) NOT NULL DEFAULT '';
+        IF COL_LENGTH(N'dbo.Resources', N'IsActive') IS NULL
+            ALTER TABLE dbo.Resources ADD IsActive bit NOT NULL DEFAULT 1;
+        IF COL_LENGTH(N'dbo.Resources', N'CreatedAt') IS NULL
+            ALTER TABLE dbo.Resources ADD CreatedAt datetime2 NOT NULL DEFAULT SYSUTCDATETIME();
+        IF COL_LENGTH(N'dbo.Resources', N'UpdatedAt') IS NULL
+            ALTER TABLE dbo.Resources ADD UpdatedAt datetime2 NOT NULL DEFAULT SYSUTCDATETIME();
+
+        IF COL_LENGTH(N'dbo.ResourceAllocations', N'QuantityRequested') IS NULL
+            ALTER TABLE dbo.ResourceAllocations ADD QuantityRequested int NOT NULL DEFAULT 0;
+        IF COL_LENGTH(N'dbo.ResourceAllocations', N'QuantityAllocated') IS NULL
+            ALTER TABLE dbo.ResourceAllocations ADD QuantityAllocated int NOT NULL DEFAULT 0;
+        IF COL_LENGTH(N'dbo.ResourceAllocations', N'QuantityRemaining') IS NULL
+            ALTER TABLE dbo.ResourceAllocations ADD QuantityRemaining int NOT NULL DEFAULT 0;
+        IF COL_LENGTH(N'dbo.ResourceAllocations', N'Notes') IS NULL
+            ALTER TABLE dbo.ResourceAllocations ADD Notes nvarchar(max) NOT NULL DEFAULT '';
+
+        IF OBJECT_ID(N'dbo.StockMovements', N'U') IS NULL
+        CREATE TABLE dbo.StockMovements (
+            Id uniqueidentifier NOT NULL PRIMARY KEY,
+            ResourceId uniqueidentifier NOT NULL,
+            MovementType nvarchar(max) NOT NULL,
+            Quantity int NOT NULL,
+            ReferenceId uniqueidentifier NULL,
+            Notes nvarchar(max) NOT NULL,
+            PerformedBy uniqueidentifier NULL,
+            CreatedAt datetime2 NOT NULL
+        );
+
+        IF OBJECT_ID(N'dbo.Dispatches', N'U') IS NULL
+        CREATE TABLE dbo.Dispatches (
+            Id uniqueidentifier NOT NULL PRIMARY KEY,
+            AllocationId uniqueidentifier NOT NULL,
+            VehicleId nvarchar(max) NOT NULL,
+            AssignedDriver nvarchar(max) NOT NULL,
+            AssignedVolunteerId uniqueidentifier NULL,
+            DepartureLocation nvarchar(max) NOT NULL,
+            Destination nvarchar(max) NOT NULL,
+            DepartureTime datetime2 NULL,
+            EstimatedArrivalTime datetime2 NULL,
+            ActualArrivalTime datetime2 NULL,
+            DispatchedQuantity int NOT NULL,
+            DeliveredQuantity int NOT NULL,
+            DeliveryStatus nvarchar(max) NOT NULL,
+            DeliveryNotes nvarchar(max) NOT NULL,
+            CreatedAt datetime2 NOT NULL,
+            UpdatedAt datetime2 NOT NULL
+        );
+
+        IF OBJECT_ID(N'dbo.PartnerRequests', N'U') IS NULL
+        CREATE TABLE dbo.PartnerRequests (
+            Id uniqueidentifier NOT NULL PRIMARY KEY,
+            TargetOrganisationId uniqueidentifier NOT NULL,
+            RequestedByOrganisationId uniqueidentifier NOT NULL,
+            CreatedBy uniqueidentifier NOT NULL,
+            Category nvarchar(max) NOT NULL,
+            Quantity int NOT NULL,
+            Urgency nvarchar(max) NOT NULL,
+            Notes nvarchar(max) NOT NULL,
+            Status nvarchar(max) NOT NULL,
+            CreatedAt datetime2 NOT NULL
+        );
+
+        IF OBJECT_ID(N'dbo.StockTransfers', N'U') IS NULL
+        CREATE TABLE dbo.StockTransfers (
+            Id uniqueidentifier NOT NULL PRIMARY KEY,
+            PartnerOfferId uniqueidentifier NULL,
+            FromOrganisationId uniqueidentifier NOT NULL,
+            ToOrganisationId uniqueidentifier NOT NULL,
+            Category nvarchar(max) NOT NULL,
+            ResourceName nvarchar(max) NOT NULL,
+            Quantity int NOT NULL,
+            Status nvarchar(max) NOT NULL,
+            SentAt datetime2 NULL,
+            ReceivedAt datetime2 NULL,
+            ReceivedBy uniqueidentifier NULL,
+            DiscrepancyNotes nvarchar(max) NOT NULL,
+            TargetResourceId uniqueidentifier NULL,
+            CreatedAt datetime2 NOT NULL
+        );
+
+        IF OBJECT_ID(N'dbo.DeliveryVerifications', N'U') IS NULL
+        CREATE TABLE dbo.DeliveryVerifications (
+            Id uniqueidentifier NOT NULL PRIMARY KEY,
+            DispatchId uniqueidentifier NOT NULL,
+            VerificationToken nvarchar(256) NOT NULL,
+            ShortCode nvarchar(64) NOT NULL,
+            QrCodeSvg nvarchar(max) NOT NULL,
+            Status nvarchar(max) NOT NULL,
+            ExpiresAt datetime2 NOT NULL,
+            VerifiedAt datetime2 NULL,
+            VerifiedBy uniqueidentifier NULL,
+            DeliveredQuantityConfirmed int NOT NULL,
+            RecipientNotes nvarchar(max) NOT NULL,
+            CreatedAt datetime2 NOT NULL
+        );
         """;
         await db.Database.ExecuteSqlRawAsync(sql);
     }
@@ -132,17 +245,72 @@ public static class ExtendedModules
             if (offer.Status != "Offered") return Results.Conflict(new { error = "Offer already reviewed" });
             offer.Status = dto.Status; TraceLog.Add(db, "PartnerOffer", id, dto.Status, Access.UserId(ctx.User)); await db.SaveChangesAsync(); return Results.Ok(offer);
         }).RequireAuthorization(p => p.RequireRole(Roles.Coordinator, Roles.Logistics, Roles.Admin));
-        api.MapGet("/insights/forecast", async (AidDbContext db) => {
-            var cutoff = DateTime.UtcNow.AddDays(-14);
-            var requests = await db.Requests.AsNoTracking().Where(x => x.CreatedAt >= cutoff).ToListAsync();
+        api.MapGet("/insights/forecast", async (AidDbContext db, IAiForecastService forecast) => {
+            var asOfUtc = DateTime.UtcNow;
+            var firstDay = asOfUtc.Date.AddDays(-13);
+
+            var requests = await db.Requests.AsNoTracking()
+                .Where(x => x.CreatedAt >= firstDay &&
+                            x.CreatedAt <= asOfUtc &&
+                            x.RequestedQuantity > 0)
+                .ToListAsync();
+
+            var crises = await db.Crises.AsNoTracking().ToListAsync();
             var resources = await db.Resources.AsNoTracking().ToListAsync();
-            var data = requests.GroupBy(x => x.Category).Select(g => new {
-                category = g.Key, last14Days = g.Count(), requestedUnits = g.Sum(x => x.RequestedQuantity),
-                estimatedNext7Days = (int)Math.Ceiling(g.Count() / 2.0),
-                availableUnits = resources.Where(r => r.Category == g.Key).Sum(r => r.AvailableQuantity),
-                method = "Simple historical seven-day baseline; not a trained predictive model"
-            }).OrderByDescending(x => x.last14Days);
-            return Results.Ok(data);
+
+            var crisisById = crises.ToDictionary(x => x.Id);
+            var demand = new List<ForecastDemandPoint>();
+
+            foreach (var request in requests)
+            {
+                if (!crisisById.TryGetValue(request.CrisisId, out var crisis))
+                    continue;
+
+
+                var unit = string.IsNullOrWhiteSpace(request.Unit)
+                    ? "unit-unspecified"
+                    : request.Unit.Trim();
+
+                demand.Add(new ForecastDemandPoint(
+                    crisis.Id,
+                    crisis.Area ?? "",
+                    request.Category,
+                    unit,
+                    request.CreatedAt,
+                    request.RequestedQuantity
+                ));
+            }
+
+            var stock = crises
+                .Select(c => c.Area?.Trim() ?? "")
+                .Where(area => !string.IsNullOrWhiteSpace(area))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .SelectMany(area =>
+                {
+                    var areaParts = area
+                        .Split(new[] { '&', ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                    return resources
+                        .Where(r => areaParts.Contains(r.Area?.Trim() ?? ""))
+                        .Select(r => new ForecastStockPoint(
+                            area,
+                            r.Category,
+                            r.Unit,
+                            r.AvailableQuantity
+                        ));
+                })
+                .GroupBy(x => new { x.Area, x.Category, x.Unit })
+                .Select(group => new ForecastStockPoint(
+                    group.Key.Area,
+                    group.Key.Category,
+                    group.Key.Unit,
+                    group.Sum(x => x.AvailableQuantity)
+                ))
+                .ToList();
+
+            var results = forecast.Forecast(demand, stock, asOfUtc);
+            return Results.Ok(results);
         }).RequireAuthorization(p => p.RequireRole(Roles.Coordinator, Roles.Logistics, Roles.CaseManager, Roles.Admin));
         api.MapGet("/insights/duplicates", async (AidDbContext db) => {
             var recs = await db.AiRecommendations.AsNoTracking().Where(x => x.PossibleDuplicateId != null).OrderByDescending(x => x.CreatedAt).Take(50).ToListAsync();

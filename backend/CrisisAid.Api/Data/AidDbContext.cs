@@ -1,9 +1,12 @@
+
 using CrisisAid.Api.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace CrisisAid.Api.Data;
 
-public class AidDbContext(DbContextOptions<AidDbContext> options) : DbContext(options)
+public class AidDbContext(
+    DbContextOptions<AidDbContext> options
+) : DbContext(options)
 {
     public DbSet<Organisation> Organisations => Set<Organisation>();
     public DbSet<RoleDefinition> RoleDefinitions => Set<RoleDefinition>();
@@ -31,6 +34,13 @@ public class AidDbContext(DbContextOptions<AidDbContext> options) : DbContext(op
     public DbSet<VolunteerTask> VolunteerTasks => Set<VolunteerTask>();
     public DbSet<DonationCampaign> Campaigns => Set<DonationCampaign>();
     public DbSet<Donation> Donations => Set<Donation>();
+    public DbSet<MaterialDonationItem> MaterialDonationItems => Set<MaterialDonationItem>();
+    public DbSet<DonationAllocation> DonationAllocations => Set<DonationAllocation>();
+    public DbSet<CampaignExpenditure> CampaignExpenditures => Set<CampaignExpenditure>();
+    public DbSet<DonationFraudFlag> DonationFraudFlags => Set<DonationFraudFlag>();
+    public DbSet<DonationReceipt> DonationReceipts => Set<DonationReceipt>();
+    public DbSet<CommunicationPreference> CommunicationPreferences => Set<CommunicationPreference>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
     public DbSet<AuditEvent> Audits => Set<AuditEvent>();
@@ -38,9 +48,15 @@ public class AidDbContext(DbContextOptions<AidDbContext> options) : DbContext(op
     public DbSet<HouseholdProfile> Households => Set<HouseholdProfile>();
     public DbSet<AssistanceFeedback> Feedback => Set<AssistanceFeedback>();
     public DbSet<PartnerOffer> PartnerOffers => Set<PartnerOffer>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<DispatchRecord> Dispatches => Set<DispatchRecord>();
+    public DbSet<PartnerResourceRequest> PartnerRequests => Set<PartnerResourceRequest>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<DeliveryVerification> DeliveryVerifications => Set<DeliveryVerification>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        base.OnModelCreating(model);
         model.Entity<HouseholdProfile>().HasIndex(x => x.UserId).IsUnique();
         model.Entity<AssistanceFeedback>().HasIndex(x => x.RequestId).IsUnique();
         model.Entity<PublicAlert>().HasIndex(x => new { x.CrisisId, x.CreatedAt });
@@ -68,9 +84,36 @@ public class AidDbContext(DbContextOptions<AidDbContext> options) : DbContext(op
         model.Entity<VolunteerTask>().HasIndex(x => new { x.VolunteerId, x.ScheduledStartAt });
         model.Entity<Donation>().Property(x => x.Amount).HasPrecision(18, 2);
         model.Entity<DonationCampaign>().Property(x => x.TargetAmount).HasPrecision(18, 2);
+        model.Entity<DonationAllocation>().Property(x => x.Amount).HasPrecision(18, 2);
+        model.Entity<CampaignExpenditure>().Property(x => x.Amount).HasPrecision(18, 2);
         model.Entity<AssistanceRequest>().Property(x => x.Description).HasMaxLength(2000);
         model.Entity<UserAccount>().Property(x => x.Email).HasMaxLength(160);
         model.Entity<OutboxMessage>().Property(x => x.EventKey).HasMaxLength(240);
+        model.Entity<Notification>().Property(x => x.EventKey).HasMaxLength(240);
+        model.Entity<PushSubscription>().Property(x => x.Endpoint).HasMaxLength(850);
+        model.Entity<DonationCampaign>().Property(x => x.Name).HasMaxLength(120);
+        model.Entity<DonationCampaign>().Property(x => x.Currency).HasMaxLength(3);
+        model.Entity<Donation>().Property(x => x.Currency).HasMaxLength(3);
+        model.Entity<Donation>().Property(x => x.Kind).HasMaxLength(30);
+        model.Entity<Donation>().Property(x => x.Status).HasMaxLength(40);
+        model.Entity<Donation>().Property(x => x.TransactionReference).HasMaxLength(150);
+        model.Entity<MaterialDonationItem>().Property(x => x.Category).HasMaxLength(50);
+        model.Entity<MaterialDonationItem>().Property(x => x.ItemName).HasMaxLength(150);
+        model.Entity<MaterialDonationItem>().Property(x => x.Unit).HasMaxLength(30);
+        model.Entity<MaterialDonationItem>().Property(x => x.Condition).HasMaxLength(50);
+        model.Entity<MaterialDonationItem>().Property(x => x.ReceivingLocation).HasMaxLength(200);
+        model.Entity<DonationReceipt>().Property(x => x.ReceiptNumber).HasMaxLength(100);
+        model.Entity<DonationReceipt>().HasIndex(x => x.ReceiptNumber).IsUnique();
+        model.Entity<DonationReceipt>().HasIndex(x => x.DonationId).IsUnique();
+        model.Entity<CommunicationPreference>().HasIndex(x => x.UserId).IsUnique();
+        model.Entity<PushSubscription>().HasIndex(x => x.Endpoint).IsUnique();
+        model.Entity<Notification>().HasIndex(x => x.EventKey).IsUnique().HasFilter("[EventKey] IS NOT NULL");
+        model.Entity<OutboxMessage>().HasIndex(x => new { x.Status, x.NextAttemptAt });
+        model.Entity<Donation>().HasIndex(x => new { x.CampaignId, x.Status });
+        model.Entity<Donation>().HasIndex(x => new { x.DonorId, x.At });
+        model.Entity<Donation>().HasIndex(x => x.TransactionReference);
+        model.Entity<DonationFraudFlag>().HasIndex(x => new { x.DonationId, x.Status });
+        model.Entity<DonationAllocation>().HasIndex(x => new { x.DonationId, x.Status });
         // Explicit relational constraints (no cascade delete of humanitarian history).
         model.Entity<UserAccount>().HasOne<RoleDefinition>().WithMany().HasForeignKey(x => x.RoleId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<UserAccount>().HasOne<Organisation>().WithMany().HasForeignKey(x => x.OrganisationId).OnDelete(DeleteBehavior.Restrict);
@@ -113,5 +156,34 @@ public class AidDbContext(DbContextOptions<AidDbContext> options) : DbContext(op
         model.Entity<Notification>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<OutboxMessage>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<AuditEvent>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.ActorId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationCampaign>().HasOne<Organisation>().WithMany().HasForeignKey(x => x.OrganisationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationCampaign>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<Donation>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.ConfirmedBy).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<MaterialDonationItem>().HasOne<Donation>().WithMany().HasForeignKey(x => x.DonationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<MaterialDonationItem>().HasOne<ResourceItem>().WithMany().HasForeignKey(x => x.InventoryResourceId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationAllocation>().HasOne<Donation>().WithMany().HasForeignKey(x => x.DonationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationAllocation>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.AllocatedBy).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<CampaignExpenditure>().HasOne<DonationAllocation>().WithMany().HasForeignKey(x => x.AllocationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<CampaignExpenditure>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.RecordedBy).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationReceipt>().HasOne<Donation>().WithMany().HasForeignKey(x => x.DonationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationFraudFlag>().HasOne<Donation>().WithMany().HasForeignKey(x => x.DonationId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<DonationFraudFlag>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.ReviewedBy).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<CommunicationPreference>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<PushSubscription>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<OutboxMessage>().HasOne<PushSubscription>().WithMany().HasForeignKey(x => x.PushSubscriptionId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<MaterialDonationItem>().ToTable(t =>
+        {
+            t.HasCheckConstraint("CK_MaterialDonationItem_Quantity", "[Quantity] > 0");
+            t.HasCheckConstraint("CK_MaterialDonationItem_ReceivedQuantity",
+                "[ReceivedQuantity] IS NULL OR ([ReceivedQuantity] >= 0 AND [ReceivedQuantity] <= [Quantity])");
+        });
+        model.Entity<DonationAllocation>().ToTable(t =>
+            t.HasCheckConstraint("CK_DonationAllocation_Amount", "[Amount] > 0"));
+        model.Entity<CampaignExpenditure>().ToTable(t =>
+            t.HasCheckConstraint("CK_CampaignExpenditure_Amount", "[Amount] > 0"));
+        model.Entity<Donation>().ToTable(t =>
+            t.HasCheckConstraint("CK_Donation_Amount", "[Amount] >= 0"));
+        model.Entity<DonationCampaign>().ToTable(t =>
+            t.HasCheckConstraint("CK_DonationCampaign_TargetAmount", "[TargetAmount] > 0"));
     }
 }

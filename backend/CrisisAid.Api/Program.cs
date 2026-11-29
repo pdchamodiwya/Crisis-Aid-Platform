@@ -1,3 +1,4 @@
+using CrisisAid.Api.Endpoints;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
@@ -6,6 +7,7 @@ using CrisisAid.Api.Contracts;
 using CrisisAid.Api.Data;
 using CrisisAid.Api.Domain;
 using CrisisAid.Api.Services;
+using CrisisAid.Api.Services.AI;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +26,9 @@ builder.Services.AddHttpClient("google-oauth", c => c.Timeout = TimeSpan.FromSec
 builder.Services.AddHttpClient("map", c => { c.Timeout = TimeSpan.FromSeconds(5); c.DefaultRequestHeaders.UserAgent.ParseAdd("CrisisAidStudentPrototype/1.0 (coursework demo)"); });
 builder.Services.AddScoped<IAiDecisionService, AiDecisionService>();
 builder.Services.AddSingleton<IShelterRecommendationService, ShelterRecommendationService>();
+builder.Services.AddScoped<IAiClassificationService, AiClassificationService>();
+builder.Services.AddScoped<IAiDuplicateDetectionService, AiDuplicateDetectionService>();
+builder.Services.AddScoped<IAiForecastService, AiForecastService>();
 builder.Services.AddScoped<IRequestRepository, EfRequestRepository>();
 builder.Services.AddSingleton<IResourceMatchStrategyFactory, ResourceMatchStrategyFactory>();
 builder.Services.AddRateLimiter(opts => {
@@ -59,7 +64,11 @@ builder.Services.AddSwaggerGen(o => {
     o.AddSecurityRequirement(new OpenApiSecurityRequirement { {
         new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } }, Array.Empty<string>() } });
 });
+builder.Services.AddScoped<DonationService>();
+builder.Services.AddScoped<DonationFraudService>();
 var app = builder.Build();
+
+
 app.UseExceptionHandler(error => error.Run(async ctx => {
     ctx.Response.StatusCode = 500;
     await ctx.Response.WriteAsJsonAsync(new { error = "Unexpected server error; see server log" });
@@ -117,6 +126,7 @@ app.MapPost("/api/auth/login", async (LoginDto input, AidDbContext db, IPassword
 var api = app.MapGroup("/api").RequireAuthorization();
 ExtendedModules.Map(api);
 OperationsEndpoints.Map(api);
+DonationEndpoints.Map(api);
 api.MapGet("/me", async (HttpContext ctx, AidDbContext db) => {
     var id = Access.UserId(ctx.User);
     return await db.Users.Where(x => x.Id == id).Select(x => new { x.Id, x.DisplayName, x.Email, x.Role, x.OrganisationId }).FirstOrDefaultAsync() is { } me
@@ -143,6 +153,7 @@ requests.MapPost("/", async (AssistanceDto dto, HttpContext ctx, AidDbContext db
     var req = new AssistanceRequest { CitizenId = Access.UserId(ctx.User), CrisisId = dto.CrisisId,
         Category = dto.Category, Description = dto.Description, Urgency = dto.Urgency,
         PeopleAffected = dto.PeopleAffected, RequestedQuantity = dto.RequestedQuantity,
+        Unit = string.IsNullOrWhiteSpace(dto.Unit) ? "unit-unspecified" : dto.Unit.Trim(),
         MedicalEmergency = dto.MedicalEmergency, AccessibilityNeeded = dto.AccessibilityNeeded,
         Latitude = dto.Latitude, Longitude = dto.Longitude, EvidenceUrl = dto.EvidenceUrl };
     db.Requests.Add(req);
@@ -159,24 +170,81 @@ requests.MapGet("/{id:guid}", async (Guid id, HttpContext ctx, AidDbContext db) 
     var recommendations = await db.AiRecommendations.Where(x => x.RequestId == id).OrderByDescending(x => x.CreatedAt).ToListAsync();
     return Results.Ok(new { request = req, history, recommendations });
 });
-requests.MapPost("/{id:guid}/assess", async (Guid id, HttpContext ctx, AidDbContext db, IAiDecisionService ai, CancellationToken ct) => {
+requests.MapPost("/{id:guid}/assess", async (
+    Guid id,
+    HttpContext ctx,
+    AidDbContext db,
+    IAiDecisionService ai,
+    IAiClassificationService classifier,
+    IAiDuplicateDetectionService duplicateDetector,
+    CancellationToken ct) =>
+{
     var req = await db.Requests.FindAsync([id], ct);
     if (req == null) return Results.NotFound();
+
     var result = await ai.EvaluateAsync(req, ct);
-    var duplicateCandidates = await db.Requests.Where(r => r.Id != id && r.CrisisId == req.CrisisId &&
-        r.Category == req.Category && r.Status != "Closed").OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct);
-    var duplicate = duplicateCandidates.FirstOrDefault(x =>
-        (x.CitizenId == req.CitizenId && x.Description.Trim().Equals(req.Description.Trim(), StringComparison.OrdinalIgnoreCase)) ||
-        (Distances.Km(x.Latitude, x.Longitude, req.Latitude, req.Longitude) < 0.3 &&
-         x.Description.Split(' ', StringSplitOptions.RemoveEmptyEntries).Intersect(req.Description.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase).Count() >= 4));
-    var rec = new AiRecommendation { RequestId = id, RecommendedCategory = result.Category,
-        Priority = result.Priority, Confidence = result.Confidence, Rationale = result.Rationale,
-        Model = result.Model, PossibleDuplicateId = duplicate?.Id.ToString() };
+    var classification = classifier.Classify(req.Category, req.Description);
+
+    var duplicateCutoff = DateTime.UtcNow.AddDays(-14);
+    var duplicateCandidates = await db.Requests
+        .Where(r => r.Id != id &&
+                    r.CrisisId == req.CrisisId &&
+                    r.Status != "Closed" &&
+                    r.CreatedAt >= duplicateCutoff)
+        .OrderByDescending(r => r.CreatedAt)
+        .Take(100)
+        .ToListAsync(ct);
+
+    var duplicate = duplicateCandidates
+        .Select(candidate => duplicateDetector.Compare(req, candidate))
+        .Where(x => x.IsPotentialDuplicate)
+        .OrderByDescending(x => x.SimilarityScore)
+        .FirstOrDefault();
+
+    var combinedConfidence = Math.Min(
+        result.Confidence,
+        classification.Confidence
+    );
+
+    var combinedRationale = string.Join(" ",
+        result.Rationale,
+        classification.Rationale,
+        duplicate?.Reason ?? "No potential duplicate met the review threshold."
+    );
+
+    var rec = new AiRecommendation
+    {
+        RequestId = id,
+        RecommendedCategory = classification.RecommendedCategory,
+        Priority = result.Priority,
+        Confidence = combinedConfidence,
+        Rationale = combinedRationale,
+        Model = $"{result.Model}+{classification.Strategy}+jaccard-location-time-v1",
+        PossibleDuplicateId = duplicate?.SecondRequestId.ToString()
+    };
+
     db.AiRecommendations.Add(rec);
-    req.Status = "PendingReview"; req.UpdatedAt = DateTime.UtcNow;
-    TraceLog.Add(db, "AiRecommendation", rec.Id, "Generated", Access.UserId(ctx.User),
-        new { rec.Priority, rec.Confidence, rec.Model, rec.Rationale, rec.PossibleDuplicateId });
-    TraceLog.History(db, id, Access.UserId(ctx.User), "AI assessed", "Recommendation awaiting human approval");
+
+    req.Status = "PendingReview";
+    req.UpdatedAt = DateTime.UtcNow;
+
+    TraceLog.Add(db, "AiRecommendation", rec.Id, "Generated",
+        Access.UserId(ctx.User),
+        new
+        {
+            rec.RecommendedCategory,
+            rec.Priority,
+            rec.Confidence,
+            rec.Model,
+            rec.Rationale,
+            rec.PossibleDuplicateId,
+            ClassificationConfidence = classification.Confidence,
+            DuplicateSimilarity = duplicate?.SimilarityScore
+        });
+
+    TraceLog.History(db, id, Access.UserId(ctx.User),
+        "AI assessed", "Recommendation awaiting human approval");
+
     await db.SaveChangesAsync(ct);
     return Results.Ok(rec);
 }).RequireAuthorization(p => p.RequireRole(Roles.Coordinator, Roles.CaseManager, Roles.Admin));
@@ -401,7 +469,7 @@ volunteers.MapPost("/tasks", async (AssignVolunteerDto dto, HttpContext ctx, Aid
     await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(task);
 }).RequireAuthorization(p => p.RequireRole(Roles.VolunteerCoordinator, Roles.Coordinator, Roles.Admin));
 volunteers.MapGet("/tasks", async (HttpContext ctx, AidDbContext db) => {
-    if (Access.Role(ctx.User) is Roles.VolunteerCoordinator or Roles.Coordinator or Roles.Admin)
+    if (Access.CanManageVolunteers(ctx.User))
         return Results.Ok(await db.VolunteerTasks.OrderByDescending(x => x.At).ToListAsync());
     if (Access.Role(ctx.User) != Roles.Volunteer) return Results.Forbid();
     var id = Access.UserId(ctx.User);
@@ -493,28 +561,6 @@ volunteers.MapPatch("/tasks/{id:guid}", async (Guid id, TaskStatusDto dto, HttpC
     }
     TraceLog.Add(db, "VolunteerTask", id, dto.VerifyCompletion ? "CoordinatorVerified" : dto.Status, actor, dto);
     await db.SaveChangesAsync(); await tx.CommitAsync(); return Results.Ok(task);
-});
-
-api.MapGet("/campaigns", async (AidDbContext db) => await db.Campaigns.ToListAsync());
-api.MapPost("/campaigns", async (CampaignDto dto, HttpContext ctx, AidDbContext db) => {
-    if (dto.TargetAmount <= 0 || !await db.Crises.AnyAsync(c => c.Id == dto.CrisisId)) return Results.BadRequest();
-    var campaign = new DonationCampaign { Name = dto.Name, CrisisId = dto.CrisisId, TargetAmount = dto.TargetAmount };
-    db.Campaigns.Add(campaign); TraceLog.Add(db, "Campaign", campaign.Id, "Created", Access.UserId(ctx.User));
-    await db.SaveChangesAsync(); return Results.Ok(campaign);
-}).RequireAuthorization(p => p.RequireRole(Roles.Funding, Roles.Coordinator, Roles.Admin));
-api.MapPost("/donations", async (DonationDto dto, HttpContext ctx, AidDbContext db) => {
-    if (dto.Amount <= 0 || !new[] { "LKR", "USD", "EUR" }.Contains(dto.Currency) ||
-        !await db.Campaigns.AnyAsync(x => x.Id == dto.CampaignId && x.Status == "Open")) return Results.BadRequest();
-    var donation = new Donation { DonorId = Access.UserId(ctx.User), CampaignId = dto.CampaignId,
-        Amount = dto.Amount, Currency = dto.Currency, Kind = dto.Kind, Status = "PledgeRecorded" };
-    db.Donations.Add(donation); TraceLog.Add(db, "Donation", donation.Id, "PledgeRecorded", donation.DonorId,
-        new { donation.CampaignId, donation.Amount, donation.Currency });
-    await db.SaveChangesAsync(); return Results.Ok(donation);
-});
-api.MapGet("/donations", async (HttpContext ctx, AidDbContext db) => {
-    IQueryable<Donation> q = db.Donations.AsNoTracking();
-    if (!Access.Staff(ctx.User)) q = q.Where(x => x.DonorId == Access.UserId(ctx.User));
-    return await q.OrderByDescending(x => x.At).Take(200).ToListAsync();
 });
 
 api.MapGet("/notifications", async (HttpContext ctx, AidDbContext db) =>
