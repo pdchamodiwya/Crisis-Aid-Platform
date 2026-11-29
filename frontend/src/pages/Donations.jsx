@@ -16,34 +16,19 @@ export default function Donations({ user }) {
     ['FundingOfficer', 'SystemAdministrator']
       .includes(user?.role);
 
-        (isFundingOfficer ? [
-  { id: 'manage', label: 'Manage Campaigns' }
-] : [])
-
-(isFundingOfficer ? [
-  { id: 'allocations', label: 'Fund Allocations' }
-] : [])
-
-(isFundingOfficer ? [
-  { id: 'expenses', label: 'Expenditures' }
-] : [])
-
   const isDonor =
     ['Donor', 'Citizen'].includes(user?.role);
-    (isDonor ? [
-  { id: 'donate', label: 'Make a Donation' }
-] : [])
-
-(isFundingOfficer ? [
-  { id: 'fraud', label: 'Investigations' }
-] : [])
 
   const tabs = [
-    { id: 'campaigns', label: 'Campaigns' }
+    { id: 'campaigns', label: 'Campaigns' },
+    ...(isFundingOfficer ? [{ id: 'manage', label: 'Manage Campaigns' }] : []),
+    ...(isDonor ? [{ id: 'donate', label: 'Make a Donation' }] : []),
+    { id: 'history', label: 'Donation History' },
+    ...(isFundingOfficer ? [{ id: 'allocations', label: 'Fund Allocations' }] : []),
+    ...(isFundingOfficer ? [{ id: 'expenses', label: 'Expenditures' }] : []),
+    { id: 'reports', label: 'Transparency Reports' },
+    ...(isFundingOfficer ? [{ id: 'fraud', label: 'Investigations' }] : [])
   ];
-  [{ id: 'history', label: 'Donation History' }]
-  [{ id: 'reports', label: 'Transparency Reports' }]
-
 
   return (
     <section>
@@ -68,23 +53,26 @@ export default function Donations({ user }) {
       {activeTab === 'campaigns' &&
         <LegacyDonations user={user} />}
 
-        {activeTab === 'donate' && isDonor &&
-  <MakeDonation />}
+      {activeTab === 'manage' && isFundingOfficer &&
+        <CampaignManagement />}
 
-  {activeTab === 'history' &&
-  <DonationRegister user={user} />}
+      {activeTab === 'donate' && isDonor &&
+        <MakeDonation />}
 
-  {activeTab === 'allocations' && isFundingOfficer &&
-  <DonationAllocations />}
+      {activeTab === 'history' &&
+        <DonationRegister user={user} />}
 
-  {activeTab === 'expenses' && isFundingOfficer &&
-  <CampaignExpenditures />}
-  {activeTab === 'reports' &&
-  <TransparencyReports />}
-  {activeTab === 'fraud' && isFundingOfficer &&
-  <FraudInvestigation />}
+      {activeTab === 'allocations' && isFundingOfficer &&
+        <DonationAllocations />}
+
+      {activeTab === 'expenses' && isFundingOfficer &&
+        <CampaignExpenditures />}
+
+      {activeTab === 'reports' &&
+        <TransparencyReports />}
+
+      {activeTab === 'fraud' && isFundingOfficer &&
+        <FraudInvestigation />}
     </section>
   );
-  
-  
 }

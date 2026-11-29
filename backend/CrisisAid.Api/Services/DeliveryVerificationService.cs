@@ -69,8 +69,9 @@ public class DeliveryVerificationService : IDeliveryVerificationService
     public async Task<object?> GetVerificationDetailsAsync(string token, AidDbContext db, CancellationToken ct = default)
     {
         string cleanToken = (token ?? "").Trim().ToLowerInvariant();
+        string cleanUpper = cleanToken.ToUpperInvariant();
         var ver = await db.DeliveryVerifications
-            .FirstOrDefaultAsync(x => x.VerificationToken.ToLower() == cleanToken || x.ShortCode.ToUpper() == token.Trim().ToUpper(), ct);
+            .FirstOrDefaultAsync(x => x.VerificationToken.ToLower() == cleanToken || x.ShortCode.ToUpper() == cleanUpper, ct);
 
         if (ver == null) return null;
 
@@ -106,8 +107,9 @@ public class DeliveryVerificationService : IDeliveryVerificationService
         string token, int deliveredQuantity, string notes, Guid? verifiedBy, AidDbContext db, CancellationToken ct = default)
     {
         string cleanToken = (token ?? "").Trim().ToLowerInvariant();
+        string cleanUpper = cleanToken.ToUpperInvariant();
         var ver = await db.DeliveryVerifications
-            .FirstOrDefaultAsync(x => x.VerificationToken.ToLower() == cleanToken || x.ShortCode.ToUpper() == token.Trim().ToUpper(), ct);
+            .FirstOrDefaultAsync(x => x.VerificationToken.ToLower() == cleanToken || x.ShortCode.ToUpper() == cleanUpper, ct);
 
         if (ver == null) return (false, "Verification token or shortcode not found", null);
         if (ver.Status != "Pending") return (false, $"Delivery verification already processed (Status: {ver.Status})", null);
