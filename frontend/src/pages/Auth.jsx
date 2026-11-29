@@ -87,6 +87,7 @@ export default function Auth({ onLogin }) {
           <div className="auth-note">
             <CircleHelp size={16}/> {t('demoNote1')} <code>.env</code> {t('demoNote2')}
           </div>
+          <a className="public-alert-entry" href="/public-alerts"><ShieldCheck size={16}/> View public emergency alerts</a>
         </div>
       </div>
     </div>
