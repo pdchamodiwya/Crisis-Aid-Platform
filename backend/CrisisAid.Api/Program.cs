@@ -73,6 +73,13 @@ builder.Services.AddScoped<
 
 builder.Services.AddScoped<
     NotificationProviderFactory>();
+
+builder.Services.AddScoped<ILogisticsService, LogisticsService>();
+builder.Services.AddScoped<IDispatchService, DispatchService>();
+builder.Services.AddScoped<IDeliveryVerificationService, DeliveryVerificationService>();
+builder.Services.AddScoped<IShortageResolutionService, ShortageResolutionService>();
+builder.Services.AddScoped<IPartnerCoordinationService, PartnerCoordinationService>();
+
 var app = builder.Build();
 
 
@@ -135,6 +142,7 @@ ExtendedModules.Map(api);
 OperationsEndpoints.Map(api);
 AnomalyInvestigationEndpoints.Map(api);
 DonationEndpoints.Map(api);
+LogisticsEndpoints.Map(api, app);
 api.MapGet("/me", async (HttpContext ctx, AidDbContext db) => {
     var id = Access.UserId(ctx.User);
     return await db.Users.Where(x => x.Id == id).Select(x => new { x.Id, x.DisplayName, x.Email, x.Role, x.OrganisationId }).FirstOrDefaultAsync() is { } me
