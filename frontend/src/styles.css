@@ -91,3 +91,68 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .ver-confirm-form{margin-top:1rem;display:flex;flex-direction:column;gap:0.75rem}
 .input-group{display:flex;gap:0.5rem}
 .input-group input{flex:1}
+/* Executive Emergency Command UI polish */
+:root { color: #0f172a; background: #f1f5f9; }
+body { background: radial-gradient(circle at 95% 0%, rgba(16, 185, 129, 0.08), transparent 36%), #f1f5f9; }
+
+.auth-art {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    radial-gradient(circle at 85% 20%, rgba(16, 185, 129, 0.24), transparent 48%),
+    radial-gradient(circle at 15% 85%, rgba(56, 189, 248, 0.16), transparent 45%),
+    linear-gradient(155deg, #091322 0%, #0f2238 58%, #0b2d3a 100%);
+  background-size: 36px 36px, 36px 36px, auto, auto, auto;
+}
+.auth-proof {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(110, 231, 183, 0.25);
+  backdrop-filter: blur(8px);
+  color: #d1fae5;
+}
+.auth-main { background: #f8fafc; }
+
+.sidebar {
+  background: linear-gradient(180deg, #0b1526 0%, #0f2036 65%, #0c2938 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+.nav-item { color: #9fb4c8; }
+.nav-item:hover { background: rgba(255, 255, 255, 0.07); color: #ffffff; }
+.nav-item.selected {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.24), rgba(14, 165, 233, 0.08));
+  box-shadow: inset 3px 0 #34d399;
+  color: #ffffff;
+}
+.topbar {
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 1px 8px rgba(15, 23, 42, 0.03);
+}
+
+.panel, .stat-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.04);
+}
+.stat-card { transition: transform 0.16s ease, box-shadow 0.16s ease; }
+.stat-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+.stat-value { color: #0f172a; }
+.section-heading h2 { color: #0f172a; }
+
+.btn, .btn.primary {
+  background: linear-gradient(135deg, #0f766e, #059669);
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.22);
+  border-radius: 10px;
+}
+.btn:hover:not(:disabled), .btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0d5e58, #047857);
+}
+.btn.secondary { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; box-shadow: none; }
+.btn.outline { background: #ffffff; border: 1px solid #cbd5e1; color: #334155; box-shadow: none; }
+
+th { background: #f1f5f9; color: #475569; }
+tbody tr:hover td { background: #f8fafc; }
+.pill.green { background: #dcfce7; color: #166534; }
+.pill.amber { background: #fef3c7; color: #92400e; }
+.pill.red { background: #fee2e2; color: #991b1b; }
+.pill.blue { background: #dbeafe; color: #1e40af; }
