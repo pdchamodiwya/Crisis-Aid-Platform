@@ -53,6 +53,7 @@ public class AidDbContext(
     public DbSet<PartnerResourceRequest> PartnerRequests => Set<PartnerResourceRequest>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
     public DbSet<DeliveryVerification> DeliveryVerifications => Set<DeliveryVerification>();
+    public DbSet<AnomalyInvestigation> AnomalyInvestigations => Set<AnomalyInvestigation>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -185,5 +186,13 @@ public class AidDbContext(
             t.HasCheckConstraint("CK_Donation_Amount", "[Amount] >= 0"));
         model.Entity<DonationCampaign>().ToTable(t =>
             t.HasCheckConstraint("CK_DonationCampaign_TargetAmount", "[TargetAmount] > 0"));
+
+        model.Entity<AiRecommendation>().Property(x => x.RowVersion).IsRowVersion();
+        model.Entity<AnomalyInvestigation>().Property(x => x.RowVersion).IsRowVersion();
+        model.Entity<AnomalyInvestigation>().HasIndex(x => new { x.RequestId, x.CreatedAt });
+        model.Entity<AnomalyInvestigation>().HasIndex(x => new { x.Status, x.Severity });
+        model.Entity<AnomalyInvestigation>().HasOne<AssistanceRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<AnomalyInvestigation>().HasOne<UserAccount>().WithMany().HasForeignKey(x => x.AssignedInvestigatorId).OnDelete(DeleteBehavior.Restrict);
+            
     }
 }

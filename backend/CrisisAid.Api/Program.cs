@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using CrisisAid.Api.Services.Communication;
 
 var builder = WebApplication.CreateBuilder(args);
 var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("Set Jwt__Key via environment (minimum 32 characters)");
@@ -66,6 +67,12 @@ builder.Services.AddSwaggerGen(o => {
 });
 builder.Services.AddScoped<DonationService>();
 builder.Services.AddScoped<DonationFraudService>();
+builder.Services.AddScoped<
+    INotificationProvider,
+    EmailNotificationProvider>();
+
+builder.Services.AddScoped<
+    NotificationProviderFactory>();
 var app = builder.Build();
 
 
@@ -126,6 +133,7 @@ app.MapPost("/api/auth/login", async (LoginDto input, AidDbContext db, IPassword
 var api = app.MapGroup("/api").RequireAuthorization();
 ExtendedModules.Map(api);
 OperationsEndpoints.Map(api);
+AnomalyInvestigationEndpoints.Map(api);
 DonationEndpoints.Map(api);
 api.MapGet("/me", async (HttpContext ctx, AidDbContext db) => {
     var id = Access.UserId(ctx.User);
@@ -225,7 +233,6 @@ requests.MapPost("/{id:guid}/assess", async (
 
     db.AiRecommendations.Add(rec);
 
-    req.Status = "PendingReview";
     req.UpdatedAt = DateTime.UtcNow;
 
     TraceLog.Add(db, "AiRecommendation", rec.Id, "Generated",
@@ -251,26 +258,77 @@ requests.MapPost("/{id:guid}/assess", async (
 requests.MapPost("/{id:guid}/review", async (Guid id, ReviewDto dto, HttpContext ctx, AidDbContext db) => {
     if (!new[] { "Approved", "Modified", "Rejected", "Deferred" }.Contains(dto.Decision) ||
         (dto.Decision == "Modified" && (dto.FinalPriority is null or < 1 or > 100)) ||
-        ((dto.Decision == "Modified" || dto.Decision == "Rejected") && string.IsNullOrWhiteSpace(dto.Reason)) ||
+        ((dto.Decision == "Modified" || dto.Decision == "Rejected" || dto.Decision == "Deferred") && string.IsNullOrWhiteSpace(dto.Reason)) ||
         (dto.FinalCategory is not null && !new[] { "Food", "Water", "Medicine", "Shelter", "Transport", "Accessibility", "Other" }.Contains(dto.FinalCategory)))
-        return Results.BadRequest(new { error = "Invalid decision/priority; reason required for modification or rejection" });
-    var req = await db.Requests.FindAsync(id); if (req == null) return Results.NotFound();
-    var rec = await db.AiRecommendations.Where(x => x.RequestId == id && x.ReviewStatus == "Pending")
-        .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-    if (rec == null) return Results.Conflict(new { error = "No pending AI recommendation to review" });
-    var actor = Access.UserId(ctx.User); var originalCategory = req.Category;
-    rec.ReviewStatus = dto.Decision; rec.ReviewedBy = actor; rec.ReviewedAt = DateTime.UtcNow;
-    rec.FinalPriority = dto.Decision == "Modified" ? dto.FinalPriority : dto.Decision == "Approved" ? rec.Priority : null;
+        return Results.BadRequest(new { error = "Invalid decision/priority; reason required for modification, rejection or deferral" });
+
+    if (dto.RecommendationId is null || string.IsNullOrWhiteSpace(dto.RowVersion))
+        return Results.BadRequest(new { error = "RecommendationId and RowVersion are required" });
+
+    byte[] suppliedRowVersion;
+    try {
+        suppliedRowVersion = Convert.FromBase64String(dto.RowVersion);
+    }
+    catch (FormatException) {
+        return Results.BadRequest(new { error = "RowVersion must be a valid Base64 value" });
+    }
+
+    var req = await db.Requests.FindAsync(id);
+    if (req == null) return Results.NotFound();
+
+    var rec = await db.AiRecommendations.FirstOrDefaultAsync(x =>
+        x.Id == dto.RecommendationId.Value &&
+        x.RequestId == id &&
+        (x.ReviewStatus == "Pending" || x.ReviewStatus == "Deferred"));
+
+    if (rec == null)
+        return Results.Conflict(new { error = "The selected recommendation is no longer available for review" });
+
+    if (!rec.RowVersion.SequenceEqual(suppliedRowVersion))
+        return Results.Conflict(new { error = "This recommendation has changed. Refresh it before reviewing." });
+
+    var actor = Access.UserId(ctx.User);
+    var originalCategory = req.Category;
+
+    rec.ReviewStatus = dto.Decision;
+    rec.ReviewedBy = actor;
+    rec.ReviewedAt = DateTime.UtcNow;
+    rec.FinalPriority = dto.Decision == "Modified" ? dto.FinalPriority :
+        dto.Decision == "Approved" ? rec.Priority : null;
     rec.HumanReason = dto.Reason;
+
     req.Status = dto.Decision is "Approved" or "Modified" ? "Verified" : "PendingReview";
-    if (req.Status == "Verified") req.Category = dto.Decision == "Modified" && dto.FinalCategory is not null
-        ? dto.FinalCategory : rec.RecommendedCategory;
+
+    if (req.Status == "Verified")
+        req.Category = dto.Decision == "Modified" && dto.FinalCategory is not null
+            ? dto.FinalCategory : rec.RecommendedCategory;
+
     req.UpdatedAt = DateTime.UtcNow;
+
     TraceLog.Add(db, "AiRecommendation", rec.Id, "HumanReview", actor,
-        new { Original = rec.Priority, OriginalCategory = originalCategory, ProposedCategory = rec.RecommendedCategory,
-            rec.Confidence, dto.Decision, rec.FinalPriority, FinalCategory = req.Category, dto.Reason });
+        new {
+            Original = rec.Priority,
+            OriginalCategory = originalCategory,
+            ProposedCategory = rec.RecommendedCategory,
+            rec.Confidence,
+            dto.Decision,
+            rec.FinalPriority,
+            FinalCategory = req.Category,
+            dto.Reason
+        });
+
     TraceLog.History(db, id, actor, "Human review: " + dto.Decision, dto.Reason);
-    await db.SaveChangesAsync(); return Results.Ok(rec);
+
+    try {
+        await db.SaveChangesAsync();
+    }
+    catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) {
+        return Results.Conflict(new {
+            error = "Another reviewer updated this recommendation. Refresh and try again."
+        });
+    }
+
+    return Results.Ok(rec);
 }).RequireAuthorization(p => p.RequireRole(Roles.Coordinator, Roles.CaseManager, Roles.Admin));
 requests.MapPatch("/{id:guid}/status", async (Guid id, RequestStatusDto dto, HttpContext ctx, AidDbContext db) => {
     var req = await db.Requests.FindAsync(id); if (req == null) return Results.NotFound();
@@ -641,5 +699,14 @@ api.MapGet("/map/distance", (double fromLat, double fromLon, double toLat, doubl
         Results.BadRequest(new { error = "Invalid coordinates" }));
 
 app.Run();
-
+builder.Services.AddHttpClient(
+    "sms",
+    client =>
+    {
+        client.Timeout =
+            TimeSpan.FromSeconds(15);
+    });
+builder.Services.AddScoped<
+    INotificationProvider,
+    SmsNotificationProvider>();
 public partial class Program { } // WebApplicationFactory integration tests can reference the entry point.
