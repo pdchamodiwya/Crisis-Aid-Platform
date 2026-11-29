@@ -140,6 +140,45 @@ public static class ExtendedModules
             RecipientNotes nvarchar(max) NOT NULL,
             CreatedAt datetime2 NOT NULL
         );
+        -- Member 02: AI recommendation concurrency protection
+        IF OBJECT_ID(N'dbo.AiRecommendations', N'U') IS NOT NULL
+           AND COL_LENGTH(N'dbo.AiRecommendations', N'RowVersion') IS NULL
+        ALTER TABLE dbo.AiRecommendations ADD RowVersion rowversion NOT NULL;
+        -- Member 02: Persistent anomaly investigation workflow
+        IF OBJECT_ID(N'dbo.AnomalyInvestigations', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.AnomalyInvestigations (
+                Id uniqueidentifier NOT NULL PRIMARY KEY,
+                RequestId uniqueidentifier NOT NULL,
+                Reason nvarchar(500) NOT NULL,
+                Severity nvarchar(20) NOT NULL,
+                Status nvarchar(30) NOT NULL,
+                AssignedInvestigatorId uniqueidentifier NULL,
+                CreatedAt datetime2 NOT NULL,
+                UpdatedAt datetime2 NOT NULL,
+                RowVersion rowversion NOT NULL,
+                CONSTRAINT FK_AnomalyInvestigations_Requests
+                    FOREIGN KEY (RequestId) REFERENCES dbo.Requests(Id),
+                CONSTRAINT FK_AnomalyInvestigations_Users
+                    FOREIGN KEY (AssignedInvestigatorId) REFERENCES dbo.Users(Id)
+            );
+        END;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM sys.indexes
+            WHERE name = N'IX_AnomalyInvestigations_RequestId_CreatedAt'
+              AND object_id = OBJECT_ID(N'dbo.AnomalyInvestigations')
+        )
+            CREATE INDEX IX_AnomalyInvestigations_RequestId_CreatedAt
+            ON dbo.AnomalyInvestigations(RequestId, CreatedAt);
+
+        IF NOT EXISTS (
+            SELECT 1 FROM sys.indexes
+            WHERE name = N'IX_AnomalyInvestigations_Status_Severity'
+              AND object_id = OBJECT_ID(N'dbo.AnomalyInvestigations')
+        )
+            CREATE INDEX IX_AnomalyInvestigations_Status_Severity
+            ON dbo.AnomalyInvestigations(Status, Severity);
         """;
         await db.Database.ExecuteSqlRawAsync(sql);
     }
