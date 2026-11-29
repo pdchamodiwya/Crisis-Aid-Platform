@@ -649,6 +649,8 @@ api.MapGet("/dashboard", async (AidDbContext db) => {
     var resources = await db.Resources.AsNoTracking().ToListAsync();
     var sheltersList = await db.Shelters.AsNoTracking().ToListAsync();
     var reviewed = await db.AiRecommendations.Where(x => x.ReviewStatus != "Pending").ToListAsync();
+    var resolved = all.Where(x => x.Status is "Fulfilled" or "Closed" && x.UpdatedAt >= x.CreatedAt).ToList();
+    var averageResponseTimeHours = resolved.Count == 0 ? 0 : Math.Round(resolved.Average(x => (x.UpdatedAt - x.CreatedAt).TotalHours), 2);
     return Results.Ok(new {
         totalRequests = all.Count,
         unresolved = all.Count(x => x.Status is not ("Fulfilled" or "Closed")),
@@ -658,6 +660,7 @@ api.MapGet("/dashboard", async (AidDbContext db) => {
         shelterOccupancyPercent = sheltersList.Sum(x => x.Capacity) == 0 ? 0 : Math.Round(100.0 * sheltersList.Sum(x => x.Occupancy) / sheltersList.Sum(x => x.Capacity), 1),
         resourceUnitsAvailable = resources.Sum(x => x.AvailableQuantity),
         aiOverrideFrequency = reviewed.Count == 0 ? 0 : Math.Round(100.0 * reviewed.Count(x => x.ReviewStatus == "Modified") / reviewed.Count, 1),
+        averageResponseTimeHours,
         byCategory = all.GroupBy(x => x.Category).Select(g => new { category = g.Key, count = g.Count() }),
         recentRequests = all.OrderByDescending(x => x.CreatedAt).Take(7).Select(x => new { x.Id, x.Category, x.Status, x.Urgency, x.CreatedAt })
     });
@@ -707,14 +710,4 @@ api.MapGet("/map/distance", (double fromLat, double fromLon, double toLat, doubl
         Results.BadRequest(new { error = "Invalid coordinates" }));
 
 app.Run();
-builder.Services.AddHttpClient(
-    "sms",
-    client =>
-    {
-        client.Timeout =
-            TimeSpan.FromSeconds(15);
-    });
-builder.Services.AddScoped<
-    INotificationProvider,
-    SmsNotificationProvider>();
 public partial class Program { } // WebApplicationFactory integration tests can reference the entry point.
